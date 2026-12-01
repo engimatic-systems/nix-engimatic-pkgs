@@ -1,11 +1,12 @@
 import base64
 import importlib.util
+import io
 import json
 import os
 import subprocess
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location(
     "updates", Path(__file__).resolve().parents[1] / "scripts/update_releases.py")
@@ -25,6 +26,87 @@ def release(package="pi", version="1.1.0"):
     return {"tag_name": prefix + version, "draft": False, "prerelease": False,
             "html_url": notes, "assets": [{"name": asset,
             "browser_download_url": url, "digest": "sha256:" + DIGEST}]}
+
+
+def herdr_manifest(package, version, core_min="1.0.0"):
+    channel = package.removeprefix("herdr-")
+    manifest = {
+        "version": version,
+        "targets": {
+            "linux-aarch64": {"url": "https://example.org/other-target", "sha256": DIGEST},
+            "linux-x86_64": {
+                "url": f"https://releases.herdr.dev/{channel}/{version}/{package}-linux-x86_64.tar.gz",
+                "sha256": DIGEST,
+            },
+        },
+    }
+    if package == "herdr-app":
+        manifest["core_min"] = core_min
+    return manifest
+
+
+class HerdrDiscoveryTests(unittest.TestCase):
+    def test_independent_channels_and_core_prerequisite_use_current_pin(self):
+        app = {"version": "1.1.0", "hash": HASH, "core_min": "2.0.1"}
+        core = {"version": "2.0.1", "hash": HASH}
+        pins = {"herdr-app": {**OLD, "core_min": "0.9.0"}, "herdr-core": OLD}
+        manifest = {
+            "herdr-app": herdr_manifest("herdr-app", app["version"], app["core_min"]),
+            "herdr-core": herdr_manifest("herdr-core", core["version"]),
+        }
+        with (patch.object(updates, "read_pin", side_effect=pins.__getitem__),
+              patch.object(updates, "fetch_manifest", side_effect=manifest.__getitem__),
+              patch.object(updates, "download_digest", return_value=DIGEST),
+              patch("sys.stderr", new_callable=io.StringIO) as log):
+            proposals = updates.inspect(["herdr-core", "herdr-app"])
+        self.assertEqual(proposals, [
+            {"package": "herdr-core", "previous": OLD, "selected": core},
+            {"package": "herdr-app", "previous": pins["herdr-app"], "selected": app},
+        ])
+        self.assertIn("Update the core pin first (currently 1.0.0)", log.getvalue())
+
+    def test_identical_pins_still_download_and_verify(self):
+        for package in updates.HERDR_MANIFESTS:
+            with self.subTest(package=package):
+                pin = {**NEW, "core_min": "1.0.0"} if package == "herdr-app" else NEW
+                manifest = herdr_manifest(package, NEW["version"])
+                verify = Mock(return_value=DIGEST)
+                self.assertIsNone(updates.candidate(package, pin, manifest, verify))
+                verify.assert_called_once_with(manifest["targets"]["linux-x86_64"]["url"])
+
+    def test_bad_manifest_fields_rejected_before_download(self):
+        package = "herdr-app"
+        pin = {**OLD, "core_min": "1.0.0"}
+        wrong_target = herdr_manifest(package, "1.1.0")
+        del wrong_target["targets"]["linux-x86_64"]
+        wrong_url = herdr_manifest(package, "1.1.0")
+        wrong_url["targets"]["linux-x86_64"]["url"] += "?mirror=1"
+        bad_digest = herdr_manifest(package, "1.1.0")
+        bad_digest["targets"]["linux-x86_64"]["sha256"] = "sha256:" + DIGEST
+        for manifest, error in [
+            (wrong_target, "linux-x86_64"),
+            (wrong_url, "archive URL"),
+            (bad_digest, "SHA-256"),
+            (herdr_manifest(package, "1.1.0", "1.0.0-rc.1"), "stable"),
+            (herdr_manifest(package, "0.9.0"), "downgrade"),
+        ]:
+            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                updates.candidate(package, pin, manifest, lambda _: self.fail("unexpected download"))
+
+    def test_archive_changes_and_digest_mismatches_fail(self):
+        package = "herdr-core"
+        manifest = herdr_manifest(package, NEW["version"])
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            updates.candidate(package, OLD, manifest, lambda _: "cd" * 32)
+        manifest["targets"]["linux-x86_64"]["sha256"] = "cd" * 32
+        with self.assertRaisesRegex(ValueError, "archive changed"):
+            updates.candidate(package, NEW, manifest, lambda _: "cd" * 32)
+
+    def test_minimum_change_for_same_app_version_requires_investigation(self):
+        pin = {**NEW, "core_min": "1.0.0"}
+        manifest = herdr_manifest("herdr-app", NEW["version"], "1.0.1")
+        with self.assertRaisesRegex(ValueError, "metadata changed"):
+            updates.candidate("herdr-app", pin, manifest, lambda _: DIGEST)
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -138,6 +220,24 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(writes[1][2]["sha"], "file-sha")
         self.assertEqual(writes[2][2]["base"], "main")
         self.assertEqual(writes[2][2]["head"], "automation/update-pi-1.1.0")
+
+    def test_app_proposal_identifies_core_prerequisite_and_manifest_evidence(self):
+        package = "herdr-app"
+        previous = {**OLD, "core_min": "0.9.0"}
+        selected = {**NEW, "core_min": "2.0.1"}
+        for name, pin in [(package, previous), ("herdr-core", OLD)]:
+            self.responses[f"/contents/releases/{name}.json?ref=trusted"] = {
+                "type": "file", "encoding": "base64", "sha": f"{name}-file-sha",
+                "content": base64.b64encode(json.dumps(pin).encode()).decode(),
+            }
+        updates.publish({"package": package, "previous": previous, "selected": selected})
+        _, commit, pr = self.writes()
+        self.assertTrue(commit[0].endswith("/contents/releases/herdr-app.json"))
+        self.assertEqual(json.loads(base64.b64decode(commit[2]["content"])), selected)
+        body = pr[2]["body"]
+        self.assertIn("https://releases.herdr.dev/app/latest.json", body)
+        self.assertIn("official Herdr release manifest", body)
+        self.assertIn("Requires herdr-core 2.0.1 or newer", body)
 
     def test_open_older_update_pr_is_untouched_even_on_a_later_page(self):
         self.pulls = [[], [{"head": {"ref": "automation/update-pi-1.0.1",

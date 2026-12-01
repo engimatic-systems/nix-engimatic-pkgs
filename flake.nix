@@ -10,16 +10,18 @@
       pkgs = import nixpkgs { inherit system; };
       codex = pkgs.callPackage ./codex.nix { };
       pi = pkgs.callPackage ./pi.nix { };
+      herdr-core = pkgs.callPackage ./herdr-core.nix { };
+      herdr-app = pkgs.callPackage ./herdr-app.nix { inherit herdr-core; };
     in
     {
       packages.${system} = {
-        inherit codex pi;
+        inherit codex pi herdr-app herdr-core;
         default = codex;
       };
 
       # Building the package runs its offline installation checks.
       checks.${system} = {
-        inherit codex pi;
+        inherit codex pi herdr-app herdr-core;
         updater = pkgs.runCommand "release-updater-checks" { nativeBuildInputs = [ pkgs.python3 ]; } ''
           export PYTHONDONTWRITEBYTECODE=1
           cp -r ${./scripts} scripts
