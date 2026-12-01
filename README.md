@@ -1,8 +1,9 @@
 # nix-engimatic-pkgs
 
-Official Codex and Pi release bundles packaged for **x86_64 Linux** with Nix.
+Official Codex, Pi, and Herdr release bundles packaged for **x86_64 Linux** with Nix.
 This repository was formerly named `nix-codex-pkg`. The `codex` and `default`
-outputs retain their existing meaning; `pi` exposes the Pi coding agent.
+outputs retain their existing meaning. The `pi`, `herdr-app`, and `herdr-core`
+outputs provide the Pi coding agent, Herdr Desktop, and Herdr Core.
 
 ## Build and try
 
@@ -13,6 +14,9 @@ nix build .#pi --no-update-lock-file
 ./result/bin/pi --version
 nix run .#pi --no-update-lock-file -- --help
 nix build .#codex --no-update-lock-file
+nix build .#herdr-app .#herdr-core --no-update-lock-file
+nix run .#herdr-core --no-update-lock-file -- --version
+nix run .#herdr-app --no-update-lock-file
 nix flake check --no-update-lock-file --print-build-logs
 ```
 
@@ -25,8 +29,7 @@ installing it into your normal `PATH`. Neither operation switches NixOS.
 `releases/pi.json` select exact versions and archive SHA-256 hashes. Both
 recipes fetch only the designated official upstream release archives.
 `flake.lock` separately pins Nixpkgs and the packaging tools/runtime libraries.
-These packages adapt upstream binaries; they do not compile the agents from
-source or install packages through npm.
+These packages adapt prebuilt upstream binaries.
 
 Codex retains its helpers, bundled tools, resources, and shell completions.
 Its checks verify the CLI version, helper startup, ripgrep, bubblewrap,
@@ -48,6 +51,25 @@ do not establish authenticated model access, graphical clipboard operation,
 or the suitability of every extension. Authentication, sessions, settings,
 and project tools remain user-local. A fresh Pi session can use `/login`.
 
+Herdr Core provides both `herdr-core` and `hc`. Its offline check verifies
+both versions, runs a command against an isolated temporary Core server,
+checks that the server identifies the installation as Nix-managed, and
+stops the server.
+
+Herdr Desktop supplies the ELF runtime libraries, a desktop launcher, and
+its icon. The launcher puts the flake's pinned Core first on its PATH, so
+`nix run .#herdr-app` can find it without a separate Core installation.
+An explicit `core` setting in the app still takes precedence. A graphical
+session and the host's graphics drivers are required to open the window.
+The package check covers headless CLI startup, desktop integration files,
+and the Core version required by the pinned app manifest.
+
+Both Herdr packages install upstream license notices. Desktop's self-updater
+looks for the icon next to the executable. The package installs the icon
+in the desktop icon tree, which disables app self-updates. Core recognizes
+the Nix store and reports that Nix manages the installation. Update both
+packages through the flake pins.
+
 ## Consume from NixOS
 
 Add an input to your existing flake:
@@ -63,6 +85,8 @@ Accept `engimatic-pkgs` in `outputs`, then select packages in a host module:
   environment.systemPackages = [
     engimatic-pkgs.packages.${pkgs.stdenv.hostPlatform.system}.codex
     engimatic-pkgs.packages.${pkgs.stdenv.hostPlatform.system}.pi
+    engimatic-pkgs.packages.${pkgs.stdenv.hostPlatform.system}.herdr-app
+    engimatic-pkgs.packages.${pkgs.stdenv.hostPlatform.system}.herdr-core
   ];
 })
 ```
@@ -89,10 +113,11 @@ Keep organization/repository token defaults read-only and enable **Allow GitHub
 Actions to create and approve pull requests**. Only the PR-writing job requests
 `contents: write` and `pull-requests: write`. It never approves or merges PRs.
 
-The read-only discovery job queries each official repository's latest stable
-release, checks the expected tag and archive URL, downloads the archive without
-extracting or running it, and compares its SHA-256 against GitHub's release asset
-digest. Missing digests/assets, prereleases, downgrades, digest mismatches, and
+The read-only discovery job queries GitHub releases for Codex and Pi, and
+the independent app and core manifests on `releases.herdr.dev` for Herdr.
+It checks the expected version and archive URL, downloads the archive
+without extracting or running it, and compares its SHA-256 against the
+GitHub asset digest or the Herdr manifest's platform digest. Missing digests/assets, prereleases, downgrades, digest mismatches, and
 changed bytes for the currently selected release fail for manual investigation.
 
 The separate writer leaves a package alone while it has any open update PR,
@@ -107,6 +132,12 @@ digest evidence. It never refreshes, rebases, or overwrites an existing proposal
 Neither job builds or executes the proposed binaries, and no candidate code is
 checked out by the writer. Actions are pinned to commits.
 
+A Herdr Desktop proposal records the upstream minimum Core version in its
+pin. Discovery and the PR body identify an unmet Core prerequisite against
+the base pins. The package check rejects the pair until the Core pin is
+updated. Merge the required Core update first and rerun the Desktop PR
+checks against the updated base.
+
 **Human approval before CI is intentional.** PRs created with
 `GITHUB_TOKEN` cause the `pull_request` checks to wait for approval. Select
 **Approve workflows to run** on the PR, inspect the offline checks and upstream
@@ -120,6 +151,8 @@ For a read-only local check (Python 3.10+ and authenticated `gh`):
 ```sh
 python3 scripts/update_releases.py check all
 python3 scripts/update_releases.py check pi
+python3 scripts/update_releases.py check herdr-app
+python3 scripts/update_releases.py check herdr-core
 python3 -m unittest discover -s tests -v
 ```
 

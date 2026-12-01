@@ -19,6 +19,12 @@ PACKAGES = {
     "codex": ("openai/codex", "rust-v", "codex-package-x86_64-unknown-linux-musl.tar.gz"),
     "pi": ("earendil-works/pi", "v", "pi-linux-x64.tar.gz"),
 }
+HERDR_MANIFESTS = {
+    "herdr-app": "https://releases.herdr.dev/app/latest.json",
+    "herdr-core": "https://releases.herdr.dev/core/latest.json",
+}
+ALL_PACKAGES = (*PACKAGES, *HERDR_MANIFESTS)
+HTTP_HEADERS = {"User-Agent": "nix-engimatic-pkgs-release-updater/1.0"}
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", re.ASCII)
 
 
@@ -40,15 +46,18 @@ def version_tuple(version):
     return tuple(map(int, version.split(".")))
 
 
-def validate_pin(pin):
+def validate_pin(pin, package=None):
     """Return the same pin dict after validating its version and hash syntax.
 
-    Require exactly {"version", "hash"}, a stable version, and a canonical
-    SHA-256 SRI string encoding 32 bytes. Raise ValueError on invalid pins.
+    Require a stable version and a canonical SHA-256 SRI encoding 32 bytes.
+    For Herdr Desktop, also require a stable minimum core version. Raise
+    ValueError on invalid pins.
     Do not copy/mutate the dict, fetch an archive, or verify its actual bytes.
     """
-    require(isinstance(pin, dict) and set(pin) == {"version", "hash"},
-            "release pin must contain only version and hash")
+    fields = {"version", "hash", "core_min"} if package == "herdr-app" else {"version", "hash"}
+    require(isinstance(pin, dict) and set(pin) == fields, "unexpected release pin fields")
+    if package == "herdr-app":
+        version_tuple(pin["core_min"])
     version_tuple(pin["version"])
     value = pin["hash"]
     require(isinstance(value, str) and value.startswith("sha256-"), "expected SHA-256 SRI")
@@ -58,13 +67,13 @@ def validate_pin(pin):
     return pin
 
 
-def encode_pin(pin):
+def encode_pin(pin, package=None):
     """Validate a pin and return two-space-indented JSON with a trailing newline.
 
     Preserve the dict's field order. Validation errors propagate; this only
     produces text and does not write a file or change the input.
     """
-    return json.dumps(validate_pin(pin), indent=2) + "\n"
+    return json.dumps(validate_pin(pin, package), indent=2) + "\n"
 
 
 def api(endpoint, method="GET", payload=None, paginate=False):
@@ -90,17 +99,20 @@ def api(endpoint, method="GET", payload=None, paginate=False):
 def release_urls(package, version):
     """Return (release_page_url, archive_url) for a configured package/version.
 
-    package must be a PACKAGES key; callers must already have validated
-    version. This formats the fixed upstream repository/tag/asset convention
-    without network access or checking whether the release exists.
+    Callers must already have validated version. Format the fixed upstream
+    metadata and archive URLs without checking whether the release exists.
     """
+    if package in HERDR_MANIFESTS:
+        manifest = HERDR_MANIFESTS[package]
+        channel = manifest.removesuffix("/latest.json")
+        return manifest, f"{channel}/{version}/{package}-linux-x86_64.tar.gz"
     repo, prefix, asset = PACKAGES[package]
     tag = prefix + version
     return (f"https://github.com/{repo}/releases/tag/{tag}",
             f"https://github.com/{repo}/releases/download/{tag}/{asset}")
 
 
-def select_asset(package, release):
+def select_github_asset(package, release):
     """Validate GitHub release metadata and return (version, URL, SHA-256 hex).
 
     Expect a configured package and a decoded GitHub release object. Require
@@ -109,7 +121,7 @@ def select_asset(package, release):
     Invalid release fields raise ValueError; malformed API structures may
     also raise key/type errors. This inspects metadata only, not asset bytes.
     """
-    repo, prefix, name = PACKAGES[package]
+    _, prefix, name = PACKAGES[package]
     require(release.get("draft") is False and release.get("prerelease") is False,
             "refusing draft or prerelease")
     tag = release.get("tag_name", "")
@@ -128,6 +140,25 @@ def select_asset(package, release):
     return version, asset_url, digest[7:]
 
 
+def select_herdr_asset(package, manifest):
+    """Validate the fixed Herdr target and archive URL before downloading."""
+    require(isinstance(manifest, dict), "invalid Herdr release manifest")
+    version = manifest.get("version")
+    version_tuple(version)
+    if package == "herdr-app":
+        version_tuple(manifest.get("core_min"))
+    targets = manifest.get("targets")
+    require(isinstance(targets, dict) and isinstance(targets.get("linux-x86_64"), dict),
+            "expected linux-x86_64 in Herdr release targets")
+    target = targets["linux-x86_64"]
+    _, asset_url = release_urls(package, version)
+    require(target.get("url") == asset_url, "unexpected archive URL")
+    digest = target.get("sha256")
+    require(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest),
+            "missing or invalid upstream SHA-256 digest")
+    return version, asset_url, digest
+
+
 class HTTPSRedirects(urllib.request.HTTPRedirectHandler):
     """Allow urllib's normal redirect handling only for HTTPS destinations."""
 
@@ -141,10 +172,20 @@ class HTTPSRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(request, fp, code, msg, headers, newurl)
 
 
+def fetch_manifest(package):
+    """Read a fixed official Herdr manifest over HTTPS without credentials."""
+    opener = urllib.request.build_opener(HTTPSRedirects())
+    request = urllib.request.Request(HERDR_MANIFESTS[package], headers=HTTP_HEADERS)
+    with opener.open(request, timeout=60) as response:
+        contents = response.read(1024 * 1024 + 1)
+    require(len(contents) <= 1024 * 1024, "Herdr manifest exceeds 1 MiB limit")
+    return json.loads(contents)
+
+
 def download_digest(url):
     """Stream an expected archive URL and return its lowercase SHA-256 hex digest.
 
-    Callers supply the official HTTPS URL validated by select_asset. Redirects
+    Callers supply the official HTTPS URL validated by the asset selector. Redirects
     must stay HTTPS. Send no authentication token and never save, extract, or
     execute the archive. Reject empty responses and downloads over 1 GiB with
     ValueError. Network errors propagate. The 60-second socket timeout is not
@@ -154,7 +195,8 @@ def download_digest(url):
     digest = hashlib.sha256()
     size = 0
     opener = urllib.request.build_opener(HTTPSRedirects())
-    with opener.open(url, timeout=60) as response:
+    request = urllib.request.Request(url, headers=HTTP_HEADERS)
+    with opener.open(request, timeout=60) as response:
         while chunk := response.read(1024 * 1024):
             size += len(chunk)
             require(size <= 1024 * 1024 * 1024, "archive exceeds 1 GiB limit")
@@ -163,7 +205,7 @@ def download_digest(url):
     return digest.hexdigest()
 
 
-def candidate(package, current, release, fetch_digest=download_digest):
+def candidate(package, current, release, fetch_digest=None):
     """Return a verified upgrade proposal, or None for the unchanged selection.
 
     Validate current and the release metadata before fetching the archive.
@@ -176,15 +218,20 @@ def candidate(package, current, release, fetch_digest=download_digest):
     current, and selected is a new version/hash dict. Inputs are not modified.
     Digest agreement establishes byte identity, not release safety.
     """
-    validate_pin(current)
+    validate_pin(current, package)
+    select_asset = select_herdr_asset if package in HERDR_MANIFESTS else select_github_asset
     version, url, expected = select_asset(package, release)
     require(version_tuple(version) >= version_tuple(current["version"]), "refusing downgrade")
-    actual = fetch_digest(url)
+    actual = (fetch_digest or download_digest)(url)
     require(actual == expected, "downloaded archive does not match upstream digest")
     selected = {"version": version,
                 "hash": "sha256-" + base64.b64encode(bytes.fromhex(actual)).decode()}
+    if package == "herdr-app":
+        selected["core_min"] = release["core_min"]
     if version == current["version"]:
-        require(selected == current, "selected release archive changed; manual investigation required")
+        require(selected["hash"] == current["hash"],
+                "selected release archive changed; manual investigation required")
+        require(selected == current, "selected release metadata changed; manual investigation required")
         return None
     return {"package": package, "previous": current, "selected": selected}
 
@@ -199,47 +246,68 @@ def validate_candidate(value):
     """
     require(isinstance(value, dict) and set(value) == {"package", "previous", "selected"},
             "unexpected proposal fields")
-    require(value["package"] in PACKAGES, "unknown package")
-    validate_pin(value["previous"])
-    validate_pin(value["selected"])
+    package = value["package"]
+    require(package in ALL_PACKAGES, "unknown package")
+    validate_pin(value["previous"], package)
+    validate_pin(value["selected"], package)
     require(version_tuple(value["selected"]["version"]) > version_tuple(value["previous"]["version"]),
             "proposal must advance the selected version")
     return value
 
 
+def read_pin(package):
+    """Read and validate the pin for a configured package."""
+    return validate_pin(json.loads((ROOT / "releases" / f"{package}.json").read_text()), package)
+
+
+def core_prerequisite(app_pin, core_pin):
+    """Describe an unmet app prerequisite against the selected core pin."""
+    need, have = app_pin["core_min"], core_pin["version"]
+    if version_tuple(have) < version_tuple(need):
+        return f"Requires herdr-core {need} or newer. Update the core pin first (currently {have})."
+    return None
+
+
 def inspect(packages):
     """Read local pins and return verified upgrade proposals in package order.
 
-    packages is an iterable of PACKAGES keys. Read releases/<package>.json,
-    query each upstream's latest release through gh, and verify its archive
-    through candidate(). Log each result to stderr and omit unchanged pins.
+    Read each package's current pin and latest upstream metadata, and verify
+    its archive through candidate(). Log each result to stderr and omit
+    unchanged pins.
     File, API, parsing, and verification errors stop the call; no partial list
     is returned. Do not write pins, branches, or PRs, or check for open PRs.
     """
     proposals = []
     for package in packages:
-        current = json.loads((ROOT / "releases" / f"{package}.json").read_text())
-        release = api(f"repos/{PACKAGES[package][0]}/releases/latest")
+        current = read_pin(package)
+        release = (fetch_manifest(package) if package in HERDR_MANIFESTS
+                   else api(f"repos/{PACKAGES[package][0]}/releases/latest"))
         value = candidate(package, current, release)
         print(f"{package}: {current['version']} -> "
               f"{value['selected']['version'] if value else 'unchanged (digest verified)'}", file=sys.stderr)
+        if package == "herdr-app":
+            selected = value["selected"] if value else current
+            prerequisite = core_prerequisite(selected, read_pin("herdr-core"))
+            if prerequisite:
+                print(f"{package}: {prerequisite}", file=sys.stderr)
         if value:
             proposals.append(value)
     return proposals
 
 
-def contents(repo, path, ref):
+def contents(repo, package, ref):
     """Fetch release metadata at ref and return (GitHub file response, valid pin).
 
-    repo and path are caller-selected API path components; ref is a branch,
+    repo and package select the pin file; ref is a branch,
     tag, or commit and is URL-escaped. Require an API-reported base64 file,
     decode its JSON, and validate the pin. Preserve the response's blob SHA
     for the later conditional file update. API/decoding/validation errors
     propagate. This helper only reads remote state.
     """
+    path = f"releases/{package}.json"
     data = api(f"repos/{repo}/contents/{path}?ref={urllib.parse.quote(ref, safe='')}")
     require(data.get("type") == "file" and data.get("encoding") == "base64", "expected regular metadata file")
-    return data, validate_pin(json.loads(base64.b64decode(data["content"])))
+    return data, validate_pin(json.loads(base64.b64decode(data["content"])), package)
 
 
 def publish(value):
@@ -281,8 +349,12 @@ def publish(value):
     require(base_sha == os.environ["GITHUB_SHA"],
             "default branch moved since discovery; rerun the workflow")
     path = f"releases/{package}.json"
-    file_data, base_pin = contents(repo, path, base_sha)
+    file_data, base_pin = contents(repo, package, base_sha)
     require(base_pin == previous, "base selection changed; rediscover the release")
+    prerequisite = None
+    if package == "herdr-app":
+        _, core_pin = contents(repo, "herdr-core", base_sha)
+        prerequisite = core_prerequisite(selected, core_pin)
 
     # 4. Create a fresh versioned branch from the checked base commit.
     # Creation fails if this branch exists. Never reuse or overwrite a proposal.
@@ -292,19 +364,24 @@ def publish(value):
     # 5. Commit only the selected version/hash metadata on that branch.
     api(f"repos/{repo}/contents/{path}", "PUT", {
         "message": f"Update {package} to {selected['version']}", "branch": branch,
-        "sha": file_data["sha"], "content": base64.b64encode(encode_pin(selected).encode()).decode(),
+        "sha": file_data["sha"], "content": base64.b64encode(encode_pin(selected, package).encode()).decode(),
     })
 
     # 6. Open the PR with evidence and the human CI approval instructions.
     release_url, asset_url = release_urls(package, selected["version"])
+    herdr = package in HERDR_MANIFESTS
+    release_label = "Upstream release manifest" if herdr else "Upstream release notes"
+    digest_source = "official Herdr release manifest" if herdr else "upstream GitHub asset digest"
     body = (f"Update {package} from {previous['version']} to {selected['version']}.\n\n"
-            f"[Upstream release notes]({release_url}) · [Official archive]({asset_url})\n\n"
-            f"Archive downloaded and SHA-256 checked against the upstream GitHub asset digest.\n"
+            f"[{release_label}]({release_url}) · [Official archive]({asset_url})\n\n"
+            f"Archive downloaded and SHA-256 checked against the {digest_source}.\n"
             f"Pinned SRI: `{selected['hash']}`\n\n"
             "No downloaded code was executed during discovery or PR creation. "
             "Approve the PR workflows to run the offline package checks, then review "
             "the release before merging. Digest verification establishes byte identity, "
             "not upstream safety. A merge does not deploy any host.\n")
+    if prerequisite:
+        body += f"\n{prerequisite} Package checks enforce this minimum.\n"
     pull = api(f"repos/{repo}/pulls", "POST", {
         "title": f"Update {package} to {selected['version']}", "body": body, "head": branch, "base": base,
     })
@@ -327,12 +404,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="download/hash official assets and print proposals; no writes")
-    check.add_argument("package", choices=["all", *PACKAGES], default="all", nargs="?")
+    check.add_argument("package", choices=["all", *ALL_PACKAGES], default="all", nargs="?")
     check.add_argument("--github-output", action="store_true")
     commands.add_parser("publish", help="publish the validated PROPOSAL environment value from Actions")
     args = parser.parse_args()
     if args.command == "check":
-        result = inspect(list(PACKAGES) if args.package == "all" else [args.package])
+        result = inspect(ALL_PACKAGES if args.package == "all" else [args.package])
         encoded = json.dumps(result, separators=(",", ":"))
         print(encoded)
         if args.github_output:
