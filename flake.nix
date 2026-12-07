@@ -3,8 +3,10 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
+  inputs.connectome-tui.url = "github:engimatic-systems/connectome-tui/v0.1.0";
+
   outputs =
-    { self, nixpkgs }:
+    { self, nixpkgs, connectome-tui }:
     let
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; };
@@ -20,12 +22,14 @@
 
       packages.${system} = {
         inherit codex connectome-host pi herdr-app herdr-core;
+        connectome-tui = connectome-tui.packages.${system}.default;
         default = codex;
       };
 
       # Building the package runs its offline installation checks.
       checks.${system} = {
         inherit codex connectome-host pi herdr-app herdr-core;
+        inherit (self.packages.${system}) connectome-tui;
         connectome-residents = pkgs.testers.runNixOSTest (import ./tests/connectome-residents.nix {
           inherit connectomeModule connectome-host;
         });

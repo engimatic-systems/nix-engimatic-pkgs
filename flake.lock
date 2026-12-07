@@ -1,6 +1,41 @@
 {
   "nodes": {
+    "connectome-tui": {
+      "inputs": {
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1796651533,
+        "narHash": "sha256-0rotDnKIK19pPbylHQppz2+tjb/aQ81G1nJAt0b/SFQ=",
+        "owner": "engimatic-systems",
+        "repo": "connectome-tui",
+        "rev": "ba510c67e5eadf93571bc515c6331b47c0854a12",
+        "type": "github"
+      },
+      "original": {
+        "owner": "engimatic-systems",
+        "ref": "v0.1.0",
+        "repo": "connectome-tui",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
+      "locked": {
+        "lastModified": 1788584326,
+        "narHash": "sha256-Fd3OB8J9JhgliQwOKcqx4M672CInxi1I5VnwsaXeSQo=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "6713828a351efa628b025a1adf7f43cbf8597513",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-26.05",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_2": {
       "locked": {
         "lastModified": 1788584326,
         "narHash": "sha256-Fd3OB8J9JhgliQwOKcqx4M672CInxi1I5VnwsaXeSQo=",
@@ -18,7 +53,8 @@
     },
     "root": {
       "inputs": {
-        "nixpkgs": "nixpkgs"
+        "connectome-tui": "connectome-tui",
+        "nixpkgs": "nixpkgs_2"
       }
     }
   },
