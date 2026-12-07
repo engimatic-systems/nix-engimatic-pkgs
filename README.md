@@ -1,6 +1,6 @@
 # nix-engimatic-pkgs
 
-Codex, Connectome Host, Pi, and Herdr releases packaged for **x86_64 Linux** with Nix.
+Codex, Connectome Host and TUI, Pi, and Herdr releases packaged for **x86_64 Linux** with Nix.
 This repository was formerly named `nix-codex-pkg`. The `codex` and `default`
 outputs retain their existing meaning. The `pi`, `herdr-app`, and `herdr-core`
 outputs provide the Pi coding agent, Herdr Desktop, and Herdr Core.
@@ -10,6 +10,7 @@ outputs provide the Pi coding agent, Herdr Desktop, and Herdr Core.
 Requires Nix with `nix-command` and `flakes` enabled:
 
 ```sh
+nix run .#connectome-tui --no-update-lock-file -- --help
 nix build .#connectome-host --no-update-lock-file
 ./result/bin/connectome help
 nix build .#pi --no-update-lock-file
@@ -37,6 +38,14 @@ The `connectome-host` output packages the locked `@animalabs/connectome-host`
 npm release with Bun. Run `connectome-host <recipe.json> --headless` to start
 a host. The package also includes the upstream `connectome` control CLI.
 The installation check audits an empty data directory and runs CLI help.
+
+The `connectome-tui` output exposes the default package from a tagged release of
+[engimatic-systems/connectome-tui](https://github.com/engimatic-systems/connectome-tui).
+To bump it, change the tag in `inputs.connectome-tui.url`, run
+`nix flake update connectome-tui`, and run
+`nix run .#connectome-tui --no-update-lock-file -- --help`. The catalog can bump
+its `connectome-host` package independently. The TUI repository owns its stock
+host pin and the terminal compatibility checks.
 
 Codex retains its helpers, bundled tools, resources, and shell completions.
 Its checks verify the CLI version, helper startup, ripgrep, bubblewrap,
