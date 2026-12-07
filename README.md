@@ -109,6 +109,42 @@ A package PR merge alone changes no consumer lock or running host. Check
 `command -v pi` / `pi --version` and the corresponding Codex commands after
 deployment for older npm installs or shims taking precedence.
 
+### Headless Connectome residents
+
+Import the module in a NixOS host configuration. Each named entry runs one
+headless host. An empty set creates no units or accounts.
+
+```nix
+{
+  imports = [ engimatic-pkgs.nixosModules.connectome ];
+  services.connectome.residents.connectome = {
+    extraPackages = [ engimatic-pkgs.packages.x86_64-linux.codex ];
+  };
+}
+```
+
+This creates `connectome.service`, the `connectome` account and its private
+workspace at `/home/connectome/resident`. Other entries use
+`connectome-<name>` for their unit and default account. The service and managed
+account both have the packaged host, CLI and `extraPackages` on their PATH.
+Set `user` to select an existing NixOS account. To have the module manage
+that named account and its login packages too, set `createUser = true`.
+
+Each service runs in `residentDirectory`, which defaults to the selected
+account's home plus `/resident`. Connectome keeps its data under
+`${residentDirectory}/data`. Supply the recipe at runtime in
+`${residentDirectory}/recipe.json`, or set `recipeFile` to another absolute
+path. Configure each listener in its recipe. Authentication, recipe validation
+and session history belong to Connectome.
+
+At boot, systemd skips a resident whose recipe is missing. After creating
+the recipe, run `systemctl start connectome.service`. Set `autoStart = false`
+for a manual-only resident. Use `journalctl -u connectome.service` to inspect
+startup errors.
+
+Run the disposable NixOS check with
+`nix build .#checks.x86_64-linux.connectome-residents --no-link -L`.
+
 ## Update and recover
 
 The **Propose release updates** workflow runs daily at 09:23 UTC or manually
