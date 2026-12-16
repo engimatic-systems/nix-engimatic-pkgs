@@ -35,9 +35,9 @@ host resolves relative to the recipe file.
 
 The service creates the `connectome` account with a private home by default.
 Set `user` to select an existing account. Set `createUser = true` to have
-the module manage that named account as well. The host, control CLI and
-`extraPackages` are on the service PATH and in a managed account’s login
-environment. An existing account keeps its own login packages.
+the module manage that named account as well. The service and a managed
+account’s login environment include `connectome-host` and `extraPackages`
+on PATH. An existing account keeps its own login packages.
 
 `connectome.service` runs in `residentDirectory`, which defaults to
 the selected account’s home plus `/resident`. Its writable `DATA_DIR` is

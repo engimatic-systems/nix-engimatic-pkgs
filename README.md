@@ -14,7 +14,6 @@ Requires Nix with `nix-command` and `flakes` enabled:
 ```sh
 nix run .#connectome-tui --no-update-lock-file -- --help
 nix build .#connectome-host --no-update-lock-file
-./result/bin/connectome help
 nix build .#pi --no-update-lock-file
 ./result/bin/pi --version
 nix run .#pi --no-update-lock-file -- --help
@@ -38,10 +37,7 @@ These packages adapt prebuilt upstream binaries.
 
 The `connectome-host` output packages the locked `@animalabs/connectome-host`
 npm release with Bun. Run `connectome-host <recipe.json> --headless` to start
-a host. The package also includes the upstream `connectome` control CLI.
-The installation check audits an empty data directory and runs CLI help.
-`connectome send` expects an upstream installation and cannot discover a
-resident started directly by the NixOS module.
+a host. The installation check audits an empty data directory.
 
 The [term-sessions-mcp](https://github.com/antra-tess/terminal-sessions-mcp)
 package provides `session-server` and its stdio client `terminal-sessions-mcp`.
