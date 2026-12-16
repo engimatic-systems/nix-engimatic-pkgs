@@ -54,8 +54,6 @@ in
       before = [ "connectome.service" ];
       requiredBy = [ "connectome.service" ];
       wantedBy = lib.optional resident.autoStart "multi-user.target";
-      path = resident.extraPackages ++ [ "/run/current-system/sw" ];
-      environment = endpoint;
       serviceConfig = {
         User = user;
         WorkingDirectory = escapePercent resident.residentDirectory;
@@ -71,8 +69,13 @@ in
         fi
       '';
       script = ''
+        # Load the NixOS profile before adding extraPackages, so interactive
+        # Bash won't reset PATH when it sources /etc/profile in each PTY.
+        . /etc/set-environment
+        ${lib.optionalString (resident.extraPackages != [ ]) "export PATH=${lib.makeBinPath resident.extraPackages}:$PATH"}
+        export SESSION_SERVER_PORT=${endpoint.SESSION_SERVER_PORT}
         ${authenticate}
-        exec ${term-sessions-mcp}/bin/session-server --headless
+        exec ${term-sessions-mcp}/bin/session-server --headless --host ${endpoint.SESSION_SERVER_HOST}
       '';
     };
   };
