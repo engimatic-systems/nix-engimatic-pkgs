@@ -118,40 +118,52 @@ A package PR merge alone changes no consumer lock or running host. Check
 `command -v pi` / `pi --version` and the corresponding Codex commands after
 deployment for older npm installs or shims taking precedence.
 
-### Headless Connectome residents
+### Headless Connectome resident
 
-Import the module in a NixOS host configuration. Each named entry runs one
-headless host. An empty set creates no units or accounts.
+Import the module and declare one resident per machine. For example, to run
+an offline mock agent with a private home:
 
 ```nix
 {
   imports = [ engimatic-pkgs.nixosModules.connectome ];
-  services.connectome.residents.connectome = {
-    extraPackages = [ engimatic-pkgs.packages.x86_64-linux.codex ];
+  services.connectome = {
+    enable = true;
+    recipe = {
+      name = "Local test";
+      agent = { name = "agent"; provider = "mock"; systemPrompt = "Echo."; };
+      modules.webui = false;
+    };
   };
 }
 ```
 
-This creates `connectome.service`, the `connectome` account and its private
-workspace at `/home/connectome/resident`. Other entries use
-`connectome-<name>` for their unit and default account. The service and managed
-account both have the packaged host, CLI and `extraPackages` on their PATH.
-Set `user` to select an existing NixOS account. To have the module manage
-that named account and its login packages too, set `createUser = true`.
+**Migrating from named residents.** Move the selected
+`services.connectome.residents.<name>` settings to `services.connectome`
+and set `enable = true`. Replace `recipeFile` with `recipe`. To keep the
+recipe in a separate JSON file, use
+`recipe = builtins.fromJSON (builtins.readFile ./recipe.json);`.
+There is no runtime recipe fallback. Keep the same user and
+`residentDirectory` when migrating an existing conversation.
 
-Each service runs in `residentDirectory`, which defaults to the selected
-account's home plus `/resident`. Connectome keeps its data under
-`${residentDirectory}/data`. Supply the recipe at runtime in
-`${residentDirectory}/recipe.json`, or set `recipeFile` to another absolute
-path. Configure each listener in its recipe. Authentication, recipe validation
-and session history belong to Connectome.
+Nix writes the recipe as JSON in the world-readable Nix store. Keep
+credentials out of the declaration and supply them to the resident at
+runtime. Connectome validates the recipe. Use absolute paths for files the
+host resolves relative to the recipe, which now lives in the store.
 
-At boot, systemd skips a resident whose recipe is missing. After creating
-the recipe, run `systemctl start connectome.service`. Set `autoStart = false`
-for a manual-only resident. Use `journalctl -u connectome.service` to inspect
-startup errors.
+The default service creates the `connectome` account with a private home.
+Set `user` to select an existing account. Set `createUser = true` to have
+the module manage that named account as well. The host, control CLI and
+`extraPackages` are on the service PATH and in a managed account’s login
+environment. An existing account keeps its own login packages.
 
-Run the disposable NixOS check with
+`connectome.service` runs in `residentDirectory`, which defaults to
+the selected account’s home plus `/resident`. Its writable `DATA_DIR` is
+the `data` subdirectory. A NixOS switch that changes the recipe restarts
+the running service with the new JSON and the same data. For manual
+startup set `autoStart = false` and run `systemctl start connectome.service`.
+Inspect startup errors with `journalctl -u connectome.service`.
+
+Test a recipe switch and session continuity in a disposable VM with
 `nix build .#checks.x86_64-linux.connectome-residents --no-link -L`.
 
 ## Update and recover
