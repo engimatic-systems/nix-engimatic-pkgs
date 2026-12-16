@@ -6,34 +6,31 @@ let
   recipe = {
     name = "First";
     agent = { name = "agent"; provider = "mock"; systemPrompt = "Echo."; };
-    modules = { webui = false; workspace = false; wake = false; };
+    ownSettings = [ "agent.timezone" ];
+    modules = { webui = false; workspace = true; wake = false; selfRestart = true; };
   };
   # The host's operator command exercises its real tool registry without inference.
-  run = pkgs.writeText "run-command.py" ''
+  run = pkgs.writeText "puppet.py" ''
     import json, socket, sys
 
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(45)
         client.connect("${directory}/data/ipc.sock")
-        args = json.dumps(dict(session="test", command=sys.argv[1]))
-        cmd = dict(type="command", command="/puppet mcpl--shell--runCommand " + args, corrId="shell")
+        cmd = dict(type="command", command="/puppet " + sys.argv[1], corrId="test")
         client.sendall((json.dumps(cmd) + "\n").encode())
         messages = []
         for line in client.makefile():
             event = json.loads(line)
-            if event.get("corrId") != "shell":
+            if event.get("corrId") != "test":
                 continue
             if event["type"] == "command-done":
                 break
             text = event["text"].strip()
-            if text.startswith("result: "):
-                content = json.loads(text.removeprefix("result: "))
-                result = json.loads(content[0]["text"])
-                assert result["exitCode"] == 0, result
-                print(result["output"])
+            if text.startswith("result: ") and not text.startswith("result: ERROR:"):
+                print(text.removeprefix("result: "))
                 sys.exit(0)
             messages.append(text)
-        sys.exit("No terminal result. " + " ".join(messages))
+        sys.exit("Tool failed. " + " ".join(messages))
   '';
   unauthenticated = pkgs.writeText "unauthenticated.mjs" ''
     import assert from "node:assert/strict";
@@ -96,9 +93,18 @@ in
         machine.fail(f"grep -qFf {token} {path.group()}")
         return json.loads(machine.succeed(f"cat {path.group()}"))
 
-    def terminal(command):
-        cmd = "${pkgs.python3}/bin/python3 ${run} " + shlex.quote(command)
+    def puppet(tool, **args):
+        cmd = "${pkgs.python3}/bin/python3 ${run} " + shlex.quote(tool + " " + json.dumps(args))
         return machine.succeed("su - resident -c " + shlex.quote(cmd)).strip()
+
+    def terminal(command):
+        content = json.loads(puppet("mcpl--shell--runCommand", session="test", command=command))
+        result = json.loads(content[0]["text"])
+        assert result["exitCode"] == 0, result
+        return result["output"].strip()
+
+    def active_session():
+        return json.loads(machine.succeed(f"cat {directory}/data/sessions.json"))["activeSessionId"]
 
     machine.start()
     machine.wait_for_unit("multi-user.target")
@@ -117,6 +123,24 @@ in
         machine.succeed(f"{boot}/specialisation/revised/bin/switch-to-configuration test")
         assert check_services(3310) == dict(original, name="Revised")
         assert pid(host) != host_pid
+        assert pid(daemon) == server_pid
+        assert terminal('echo "$$:$PWD:$COLOR"') == f"{bash_pid}:{directory}/work:ochre"
+
+    with subtest("The resident restarts to apply its settings and keeps its session and terminal"):
+        before = pid(host)
+        session = active_session()
+        assert session
+        puppet("workspace--write", path="_settings/own.json", content=json.dumps({"agent.timezone": "Europe/Berlin"}))
+        puppet("lifecycle--restart", reason="Apply my timezone")
+        record = f"{directory}/data/self-restart.last.json"
+        machine.wait_until_succeeds(f"test -f {record}", timeout=60)
+        restart = json.loads(machine.succeed(f"cat {record}"))
+        assert restart["exitCode"] == 75 and restart["pid"] == int(before), restart
+        assert check_services(3310) == dict(original, name="Revised")
+        assert pid(host) != before
+        assert active_session() == session
+        settings = puppet("settings--own")
+        assert 'agent.timezone: "Europe/Berlin", from your file' in settings, settings
         assert pid(daemon) == server_pid
         assert terminal('echo "$$:$PWD:$COLOR"') == f"{bash_pid}:{directory}/work:ochre"
 

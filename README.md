@@ -175,6 +175,19 @@ the running service with the new JSON and the same data. For manual
 startup set `autoStart = false` and run `systemctl start connectome.service`.
 Inspect startup errors with `journalctl -u connectome.service`.
 
+The recipe controls which settings the resident can change and whether it
+can restart the host. This example lets it set and apply its time zone.
+
+```nix
+services.connectome.recipe.ownSettings = [ "agent.timezone" ];
+services.connectome.recipe.modules.selfRestart = true;
+```
+
+The resident writes its choices to `_settings/own.json` in the workspace
+and calls `lifecycle--restart`. Once idle, the host exits with status 75.
+The unit always restarts on that status and leaves other exit handling
+unchanged. The new process reads the settings and resumes the active session.
+
 Test a recipe switch and session continuity in a disposable VM with
 `nix build .#checks.x86_64-linux.connectome-residents --no-link -L`.
 
@@ -212,7 +225,8 @@ shared checkout can keep the mount busy. Leave that directory in the
 terminal before retrying `connectome-share --unshare`.
 
 Run `nix build .#checks.x86_64-linux.connectome-shell --no-link -L` to
-exercise the shell and a recipe switch in a disposable NixOS guest.
+exercise the shell across a recipe switch and a resident-requested restart
+in a disposable NixOS guest.
 
 ### Share a local checkout
 
