@@ -12,6 +12,8 @@ let
   escapePercent = lib.replaceStrings [ "%" ] [ "%%" ];
 in
 {
+  imports = [ (import ./sharing.nix { inherit user; }) ];
+
   options.services.connectome = {
     enable = lib.mkEnableOption "a headless Connectome resident";
     user = mkOption {
