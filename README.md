@@ -166,6 +166,59 @@ Inspect startup errors with `journalctl -u connectome.service`.
 Test a recipe switch and session continuity in a disposable VM with
 `nix build .#checks.x86_64-linux.connectome-residents --no-link -L`.
 
+### Share a local checkout
+
+For an operator and a resident on the same machine, add the following
+settings to the example above. Take `config` as a module argument.
+Replace `alice` with an existing login account distinct from the resident.
+
+```nix
+services.connectome = {
+  sharing = { enable = true; operator = "alice"; };
+  recipe.modules.workspace.mounts = [
+    { name = "input"; path = "./input"; mode = "read-only"; }
+    { name = "products"; path = "./output"; mode = "read-write"; }
+    config.services.connectome.sharing.mount
+  ];
+};
+```
+
+The recipe stays under your control. An explicit list replaces Connectome’s
+implicit `input` and `products`, so the example keeps both. If you already
+declare mounts, append the last entry to your list. It exposes
+`/var/lib/connectome-shares/projects` as `projects` with a direct read-write
+backend and `watch = "never"`. You can enable sharing and omit the mount.
+
+As the operator, with the resident already running, use
+
+```sh
+connectome-share ~/src/example
+connectome-share --list
+connectome-share --unshare example
+```
+
+The path defaults to the current directory. Use `--as NAME` to override its
+basename. The command runs as the operator and invokes `sudo` for mount and
+cleanup operations. The machine supplies sudo policy. Only the operator
+and resident get access through the root-owned projects directory. The
+module adds an include to the resident’s writable `~/.gitconfig` to trust
+Git repositories under `projects/*`. Install Git separately where needed.
+
+Share only trusted checkouts. Both accounts can change files and Git
+metadata, including hooks. Keep the source stable while sharing. The
+command grants access and default ACLs throughout the checkout, skips
+symlinks and rejects nested mounts and hard links to files outside the
+tree. Use a filesystem with POSIX ACL support.
+
+Unsharing removes the bind mount. Edits and ACLs remain, so another path
+to the source may still allow access. Reboot clears active mounts. You can
+repeat the same command at login to restore a share or repair permissions.
+**Unshare active checkouts before disabling sharing.** Disabling removes
+the command and the module’s Git trust and leaves existing mounts alone.
+
+Run the full sharing, reboot and disable test with
+`nix build .#checks.x86_64-linux.connectome-sharing --no-link -L`.
+
 ## Update and recover
 
 The **Propose release updates** workflow runs daily at 09:23 UTC or manually
