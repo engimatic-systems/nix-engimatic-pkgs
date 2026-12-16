@@ -1,4 +1,4 @@
-{ connectome-host }:
+{ connectome-host, term-sessions-mcp }:
 { config, lib, pkgs, utils, ... }:
 
 let
@@ -12,7 +12,10 @@ let
   escapePercent = lib.replaceStrings [ "%" ] [ "%%" ];
 in
 {
-  imports = [ (import ./sharing.nix { inherit user; }) ];
+  imports = [
+    (import ./sharing.nix { inherit user; })
+    (import ./shell.nix { inherit user escapePercent term-sessions-mcp; })
+  ];
 
   options.services.connectome = {
     enable = lib.mkEnableOption "a headless Connectome resident";

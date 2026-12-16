@@ -13,7 +13,7 @@
       codex = pkgs.callPackage ./codex.nix { };
       connectome-host = pkgs.callPackage ./connectome-host { };
       term-sessions-mcp = pkgs.callPackage ./term-sessions-mcp { };
-      connectomeModule = import ./modules/connectome.nix { inherit connectome-host; };
+      connectomeModule = import ./modules/connectome.nix { inherit connectome-host term-sessions-mcp; };
       pi = pkgs.callPackage ./pi.nix { };
       herdr-core = pkgs.callPackage ./herdr-core.nix { };
       herdr-app = pkgs.callPackage ./herdr-app.nix { inherit herdr-core; };
@@ -35,6 +35,9 @@
           inherit connectomeModule connectome-host;
         });
         connectome-sharing = pkgs.testers.runNixOSTest (import ./tests/connectome-sharing.nix {
+          inherit connectomeModule;
+        });
+        connectome-shell = pkgs.testers.runNixOSTest (import ./tests/connectome-shell.nix {
           inherit connectomeModule;
         });
         updater = pkgs.runCommand "release-updater-checks" { nativeBuildInputs = [ pkgs.python3 ]; } ''
