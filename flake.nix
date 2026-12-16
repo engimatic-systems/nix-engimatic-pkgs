@@ -12,6 +12,7 @@
       pkgs = import nixpkgs { inherit system; };
       codex = pkgs.callPackage ./codex.nix { };
       connectome-host = pkgs.callPackage ./connectome-host { };
+      term-sessions-mcp = pkgs.callPackage ./term-sessions-mcp { };
       connectomeModule = import ./modules/connectome.nix { inherit connectome-host; };
       pi = pkgs.callPackage ./pi.nix { };
       herdr-core = pkgs.callPackage ./herdr-core.nix { };
@@ -21,14 +22,14 @@
       nixosModules.connectome = connectomeModule;
 
       packages.${system} = {
-        inherit codex connectome-host pi herdr-app herdr-core;
+        inherit codex connectome-host term-sessions-mcp pi herdr-app herdr-core;
         connectome-tui = connectome-tui.packages.${system}.default;
         default = codex;
       };
 
       # Building the package runs its offline installation checks.
       checks.${system} = {
-        inherit codex connectome-host pi herdr-app herdr-core;
+        inherit codex connectome-host term-sessions-mcp pi herdr-app herdr-core;
         inherit (self.packages.${system}) connectome-tui;
         connectome-residents = pkgs.testers.runNixOSTest (import ./tests/connectome-residents.nix {
           inherit connectomeModule connectome-host;

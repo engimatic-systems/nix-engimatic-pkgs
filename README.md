@@ -1,6 +1,6 @@
 # nix-engimatic-pkgs
 
-Codex, Connectome Host and TUI, Pi, and Herdr releases packaged for **x86_64 Linux** with Nix.
+Codex, Connectome Host and TUI, term-sessions-mcp, Pi, and Herdr releases packaged for **x86_64 Linux** with Nix.
 This repository was formerly named `nix-codex-pkg`. The `codex` and `default`
 outputs retain their existing meaning. The `pi`, `herdr-app`, and `herdr-core`
 outputs provide the Pi coding agent, Herdr Desktop, and Herdr Core.
@@ -38,6 +38,18 @@ The `connectome-host` output packages the locked `@animalabs/connectome-host`
 npm release with Bun. Run `connectome-host <recipe.json> --headless` to start
 a host. The package also includes the upstream `connectome` control CLI.
 The installation check audits an empty data directory and runs CLI help.
+
+The [term-sessions-mcp](https://github.com/antra-tess/terminal-sessions-mcp)
+package provides `session-server` and its stdio client `terminal-sessions-mcp`.
+It builds the native PTY binding with Node 22 and starts terminals with
+Nix's interactive Bash. The headless package skips the Chromium download.
+It removes the server token from new terminal environments and omits query
+strings from rejected request logs.
+
+Run `nix build .#term-sessions-mcp --no-link -L` to build it with its offline
+installation check. The check starts a temporary authenticated loopback
+server, opens a Bash terminal over MCP and verifies that a second command
+sees the first command's working directory and exported variable.
 
 The `connectome-tui` output exposes the default package from a tagged release of
 [engimatic-systems/connectome-tui](https://github.com/engimatic-systems/connectome-tui).
