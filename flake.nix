@@ -33,6 +33,9 @@
         connectome-residents = pkgs.testers.runNixOSTest (import ./tests/connectome-residents.nix {
           inherit connectomeModule connectome-host;
         });
+        connectome-sharing = pkgs.testers.runNixOSTest (import ./tests/connectome-sharing.nix {
+          inherit connectomeModule;
+        });
         updater = pkgs.runCommand "release-updater-checks" { nativeBuildInputs = [ pkgs.python3 ]; } ''
           export PYTHONDONTWRITEBYTECODE=1
           cp -r ${./scripts} scripts

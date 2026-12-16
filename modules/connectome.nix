@@ -1,102 +1,91 @@
 { connectome-host }:
-{ config, lib, utils, ... }:
+{ config, lib, pkgs, utils, ... }:
 
 let
   inherit (lib) mkOption types;
-  users = config.users.users;
-  unitName = name: if name == "connectome" then name else "connectome-${name}";
-  account = name: resident: if resident.user == null then unitName name else resident.user;
-  packages = resident: [ connectome-host ] ++ resident.extraPackages;
+  cfg = config.services.connectome;
+  user = if cfg.user == null then "connectome" else cfg.user;
+  account = config.users.users.${user};
+  packages = [ connectome-host ] ++ cfg.extraPackages;
+  json = pkgs.formats.json { };
+  recipe = json.generate "connectome-recipe.json" cfg.recipe;
   escapePercent = lib.replaceStrings [ "%" ] [ "%%" ];
-  residentType = types.submodule ({ name, config, ... }: {
-    options = {
-      user = mkOption {
-        type = types.nullOr types.str;
-        default = null;
-        description = "Unix account to run as. The default uses the unit name.";
-      };
-      createUser = mkOption {
-        type = types.bool;
-        default = config.user == null;
-        defaultText = lib.literalExpression "user == null";
-        description = "Manage the account, its private home and its login packages.";
-      };
-      residentDirectory = mkOption {
-        type = types.strMatching "/.*";
-        default = "${users.${account name config}.home}/resident";
-        defaultText = "The selected user's configured home plus /resident";
-        description = "Private working directory containing this resident's data directory.";
-      };
-      recipeFile = mkOption {
-        type = types.strMatching "/.*";
-        default = "${config.residentDirectory}/recipe.json";
-        defaultText = "recipe.json in the resident directory";
-        description = "Absolute runtime path to the Connectome recipe.";
-      };
-      extraPackages = mkOption {
-        type = types.listOf types.package;
-        default = [ ];
-        description = "Packages available to the service and to its managed login account.";
-      };
-      autoStart = mkOption {
-        type = types.bool;
-        default = true;
-        description = "Start this resident at boot when its recipe exists.";
-      };
-    };
-  });
-  residents = config.services.connectome.residents;
-  managed = lib.filterAttrs (_: resident: resident.createUser) residents;
 in
 {
-  options.services.connectome.residents = mkOption {
-    type = types.attrsOf residentType;
-    default = { };
-    description = "Named headless Connectome residents. Each recipe configures its own listener.";
+  imports = [ (import ./sharing.nix { inherit user; }) ];
+
+  options.services.connectome = {
+    enable = lib.mkEnableOption "a headless Connectome resident";
+    user = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      description = "Existing Unix account. By default the module creates connectome.";
+    };
+    createUser = mkOption {
+      type = types.bool;
+      default = cfg.user == null;
+      defaultText = lib.literalExpression "config.services.connectome.user == null";
+      description = "Manage the account, its private home and its login packages.";
+    };
+    residentDirectory = mkOption {
+      type = types.strMatching "/.*";
+      default = "${account.home}/resident";
+      defaultText = "The selected user's configured home plus /resident";
+      description = "Private working directory containing the resident's data directory.";
+    };
+    recipe = mkOption {
+      type = json.type;
+      default = null;
+      description = ''
+        Connectome recipe serialized to a store file. Supply credentials at
+        runtime. The host validates the contents and keeps state in DATA_DIR.
+      '';
+    };
+    extraPackages = mkOption {
+      type = types.listOf types.package;
+      default = [ ];
+      description = "Packages available to the service and to its managed login account.";
+    };
+    autoStart = mkOption {
+      type = types.bool;
+      default = true;
+      description = "Start the resident at boot.";
+    };
   };
 
-  config = {
+  config = lib.mkIf cfg.enable {
     assertions = [{
-      assertion = lib.allUnique (map (resident: resident.residentDirectory) (lib.attrValues residents));
-      message = "Each Connectome resident must have its own residentDirectory.";
+      assertion = cfg.recipe != null;
+      message = "Set services.connectome.recipe when enabling Connectome.";
     }];
-    users.users = lib.mapAttrs' (name: resident:
-      lib.nameValuePair (account name resident) {
-        isNormalUser = true;
-        homeMode = "0700";
-        packages = packages resident;
-      }
-    ) managed;
 
-    systemd.tmpfiles.settings = lib.mapAttrs' (name: resident:
-      let user = account name resident; in
-      lib.nameValuePair (unitName name) {
-        "${escapePercent resident.residentDirectory}".d = {
-          mode = "0700";
-          inherit user;
-          group = users.${user}.group;
-        };
-      }
-    ) residents;
+    users.users.${user} = lib.mkIf cfg.createUser {
+      isNormalUser = true;
+      homeMode = "0700";
+      inherit packages;
+    };
 
-    systemd.services = lib.mapAttrs' (name: resident:
-      lib.nameValuePair (unitName name) {
-        description = "Connectome resident ${name}";
-        wantedBy = lib.optional resident.autoStart "multi-user.target";
-        after = [ "network-online.target" "systemd-tmpfiles-setup.service" ];
-        wants = [ "network-online.target" ];
-        path = packages resident;
-        environment.DATA_DIR = "${resident.residentDirectory}/data";
-        unitConfig.ConditionPathExists = escapePercent resident.recipeFile;
-        serviceConfig = {
-          User = account name resident;
-          WorkingDirectory = escapePercent resident.residentDirectory;
-          UMask = "0077";
-          ExecStart = utils.escapeSystemdExecArgs [
-            "${connectome-host}/bin/connectome-host" resident.recipeFile "--headless"
-          ];
-        };
-      }
-    ) residents;
+    systemd.tmpfiles.settings.connectome."${escapePercent cfg.residentDirectory}".d = {
+      mode = "0700";
+      inherit user;
+      group = account.group;
+    };
+
+    systemd.services.connectome = {
+      description = "Connectome resident";
+      wantedBy = lib.optional cfg.autoStart "multi-user.target";
+      after = [ "network-online.target" "systemd-tmpfiles-setup.service" ];
+      wants = [ "network-online.target" ];
+      path = packages;
+      environment.DATA_DIR = "${cfg.residentDirectory}/data";
+      serviceConfig = {
+        User = user;
+        WorkingDirectory = escapePercent cfg.residentDirectory;
+        UMask = "0077";
+        ExecStart = utils.escapeSystemdExecArgs [
+          "${connectome-host}/bin/connectome-host" recipe "--headless"
+        ];
+      };
+    };
   };
 }
