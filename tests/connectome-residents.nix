@@ -63,6 +63,7 @@ in
     expected = json.loads(r'${builtins.toJSON recipe}')
     machine.start()
     machine.wait_for_unit("multi-user.target")
+    machine.fail("systemctl cat connectome-terminal.service")
 
     def check_host(name, message):
         machine.wait_for_unit(unit)

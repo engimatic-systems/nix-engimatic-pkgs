@@ -178,6 +178,42 @@ Inspect startup errors with `journalctl -u connectome.service`.
 Test a recipe switch and session continuity in a disposable VM with
 `nix build .#checks.x86_64-linux.connectome-residents --no-link -L`.
 
+### Give the resident a persistent shell
+
+Add these two settings to the resident above, with `config` as a module
+argument. Shell access defaults to off and works independently of local
+project sharing.
+
+```nix
+services.connectome.shell.enable = true;
+services.connectome.recipe.mcpServers.shell = config.services.connectome.shell.server;
+```
+
+The first line provisions a dedicated `connectome-terminal.service` under
+the resident's Unix account. The second adds its MCP client to the recipe.
+You can omit the second line to run the daemon without adding a client.
+The daemon listens on `127.0.0.1`. Set `services.connectome.shell.port` to
+change the default port of 3100 for both processes.
+
+On first start the daemon creates a private `.terminal-token` file in
+`residentDirectory`. Both processes read it at runtime. Keep it out of the
+recipe and version control. A missing file is regenerated when the daemon
+starts. An invalid token stops startup.
+
+New interactive Bash terminals start in `residentDirectory`. Their PATH
+includes `extraPackages` and the current system packages. For example, the
+resident can enter a development environment with `nix develop` and reuse it
+after a recipe-only switch. Restarting the resident replaces the client.
+Restarting the terminal daemon or rebooting ends the sessions.
+
+**The shell can access everything the resident account can**, including
+its credentials and files outside workspace mounts. A terminal inside a
+shared checkout can keep the mount busy. Leave that directory in the
+terminal before retrying `connectome-share --unshare`.
+
+Run `nix build .#checks.x86_64-linux.connectome-shell --no-link -L` to
+exercise the shell and a recipe switch in a disposable NixOS guest.
+
 ### Share a local checkout
 
 For an operator and a resident on the same machine, add the following
