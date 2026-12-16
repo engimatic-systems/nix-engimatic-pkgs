@@ -41,7 +41,7 @@ let
   '';
 in
 {
-  name = "connectome-residents";
+  name = "connectome-resident";
   nodes.machine = {
     imports = [ connectomeModule ];
     virtualisation.memorySize = 2048;
