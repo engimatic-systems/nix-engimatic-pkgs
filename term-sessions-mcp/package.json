@@ -1,0 +1,8 @@
+{
+  "name": "engimatic-term-sessions-mcp",
+  "version": "1.7.3",
+  "private": true,
+  "dependencies": {
+    "term-sessions-mcp": "1.7.3"
+  }
+}

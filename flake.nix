@@ -12,7 +12,8 @@
       pkgs = import nixpkgs { inherit system; };
       codex = pkgs.callPackage ./codex.nix { };
       connectome-host = pkgs.callPackage ./connectome-host { };
-      connectomeModule = import ./modules/connectome.nix { inherit connectome-host; };
+      term-sessions-mcp = pkgs.callPackage ./term-sessions-mcp { };
+      connectomeModule = import ./modules/connectome.nix { inherit connectome-host term-sessions-mcp; };
       pi = pkgs.callPackage ./pi.nix { };
       herdr-core = pkgs.callPackage ./herdr-core.nix { };
       herdr-app = pkgs.callPackage ./herdr-app.nix { inherit herdr-core; };
@@ -21,19 +22,22 @@
       nixosModules.connectome = connectomeModule;
 
       packages.${system} = {
-        inherit codex connectome-host pi herdr-app herdr-core;
+        inherit codex connectome-host term-sessions-mcp pi herdr-app herdr-core;
         connectome-tui = connectome-tui.packages.${system}.default;
         default = codex;
       };
 
       # Building the package runs its offline installation checks.
       checks.${system} = {
-        inherit codex connectome-host pi herdr-app herdr-core;
+        inherit codex connectome-host term-sessions-mcp pi herdr-app herdr-core;
         inherit (self.packages.${system}) connectome-tui;
         connectome-residents = pkgs.testers.runNixOSTest (import ./tests/connectome-residents.nix {
           inherit connectomeModule connectome-host;
         });
         connectome-sharing = pkgs.testers.runNixOSTest (import ./tests/connectome-sharing.nix {
+          inherit connectomeModule;
+        });
+        connectome-shell = pkgs.testers.runNixOSTest (import ./tests/connectome-shell.nix {
           inherit connectomeModule;
         });
         updater = pkgs.runCommand "release-updater-checks" { nativeBuildInputs = [ pkgs.python3 ]; } ''

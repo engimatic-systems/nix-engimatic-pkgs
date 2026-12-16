@@ -1,6 +1,6 @@
 # nix-engimatic-pkgs
 
-Codex, Connectome Host and TUI, Pi, and Herdr releases packaged for **x86_64 Linux** with Nix.
+Codex, Connectome Host and TUI, term-sessions-mcp, Pi, and Herdr releases packaged for **x86_64 Linux** with Nix.
 This repository was formerly named `nix-codex-pkg`. The `codex` and `default`
 outputs retain their existing meaning. The `pi`, `herdr-app`, and `herdr-core`
 outputs provide the Pi coding agent, Herdr Desktop, and Herdr Core.
@@ -38,6 +38,18 @@ The `connectome-host` output packages the locked `@animalabs/connectome-host`
 npm release with Bun. Run `connectome-host <recipe.json> --headless` to start
 a host. The package also includes the upstream `connectome` control CLI.
 The installation check audits an empty data directory and runs CLI help.
+
+The [term-sessions-mcp](https://github.com/antra-tess/terminal-sessions-mcp)
+package provides `session-server` and its stdio client `terminal-sessions-mcp`.
+It builds the native PTY binding with Node 22 and starts terminals with
+Nix's interactive Bash. The headless package skips the Chromium download.
+It removes the server token from new terminal environments and omits query
+strings from rejected request logs.
+
+Run `nix build .#term-sessions-mcp --no-link -L` to build it with its offline
+installation check. The check starts a temporary authenticated loopback
+server, opens a Bash terminal over MCP and verifies that a second command
+sees the first command's working directory and exported variable.
 
 The `connectome-tui` output exposes the default package from a tagged release of
 [engimatic-systems/connectome-tui](https://github.com/engimatic-systems/connectome-tui).
@@ -165,6 +177,42 @@ Inspect startup errors with `journalctl -u connectome.service`.
 
 Test a recipe switch and session continuity in a disposable VM with
 `nix build .#checks.x86_64-linux.connectome-residents --no-link -L`.
+
+### Give the resident a persistent shell
+
+Add these two settings to the resident above, with `config` as a module
+argument. Shell access defaults to off and works independently of local
+project sharing.
+
+```nix
+services.connectome.shell.enable = true;
+services.connectome.recipe.mcpServers.shell = config.services.connectome.shell.server;
+```
+
+The first line provisions a dedicated `connectome-terminal.service` under
+the resident's Unix account. The second adds its MCP client to the recipe.
+You can omit the second line to run the daemon without adding a client.
+The daemon listens on `127.0.0.1`. Set `services.connectome.shell.port` to
+change the default port of 3100 for both processes.
+
+On first start the daemon creates a private `.terminal-token` file in
+`residentDirectory`. Both processes read it at runtime. Keep it out of the
+recipe and version control. A missing file is regenerated when the daemon
+starts. An invalid token stops startup.
+
+New interactive Bash terminals start in `residentDirectory`. Their PATH
+includes `extraPackages` and the current system packages. For example, the
+resident can enter a development environment with `nix develop` and reuse it
+after a recipe-only switch. Restarting the resident replaces the client.
+Restarting the terminal daemon or rebooting ends the sessions.
+
+**The shell can access everything the resident account can**, including
+its credentials and files outside workspace mounts. A terminal inside a
+shared checkout can keep the mount busy. Leave that directory in the
+terminal before retrying `connectome-share --unshare`.
+
+Run `nix build .#checks.x86_64-linux.connectome-shell --no-link -L` to
+exercise the shell and a recipe switch in a disposable NixOS guest.
 
 ### Share a local checkout
 
