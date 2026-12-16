@@ -1,8 +1,8 @@
 {
   "name": "engimatic-connectome-host",
-  "version": "0.27.1",
+  "version": "0.31.0",
   "private": true,
   "dependencies": {
-    "@animalabs/connectome-host": "0.27.1"
+    "@animalabs/connectome-host": "0.31.0"
   }
 }
