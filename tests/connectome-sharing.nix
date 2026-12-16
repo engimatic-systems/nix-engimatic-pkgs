@@ -139,6 +139,8 @@ in
         machine.reboot()
         check_access()
         machine.fail(f"mountpoint -q {target}")
+        assert machine.succeed(f"stat -c '%U %a' {target}").strip() == "root 755"
+        assert not operator(f"ls -A {target}")
         assert not operator("connectome-share --list")
         operator("connectome-share checkout")
         assert resident(f"git -C {target} rev-parse HEAD") == head

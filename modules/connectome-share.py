@@ -156,7 +156,11 @@ def share(table, source, target):
     prepare(source)
     if not existing:
         tag = TAG + quote_from_bytes(os.fsencode(source))
-        admin("mount", "--mkdir=0755", "-o", f"bind,nosuid,nodev,{tag}", "--", source, target)
+        # mount --mkdir applies the caller's umask. After reboot the
+        # operator must be able to check that the bare directory is empty.
+        if not target.exists():
+            admin("mkdir", "-m", "0755", "--", target)
+        admin("mount", "-o", f"bind,nosuid,nodev,{tag}", "--", source, target)
     # Combining the propagation change with --bind drops x-* on some versions of libmount.
     admin("mount", "--make-private", "--", target)
     if mounted_source(mounts(), target) != str(source) or not source.samefile(target):
