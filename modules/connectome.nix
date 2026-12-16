@@ -33,6 +33,7 @@ in
     };
     recipe = mkOption {
       type = json.type;
+      default = null;
       description = ''
         Connectome recipe serialized to a store file. Supply credentials at
         runtime. The host validates the contents and keeps state in DATA_DIR.
@@ -51,6 +52,11 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    assertions = [{
+      assertion = cfg.recipe != null;
+      message = "Set services.connectome.recipe when enabling Connectome.";
+    }];
+
     users.users.${user} = lib.mkIf cfg.createUser {
       isNormalUser = true;
       homeMode = "0700";
