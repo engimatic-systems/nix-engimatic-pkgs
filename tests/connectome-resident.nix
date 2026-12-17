@@ -1,9 +1,8 @@
-{ connectomeModule, connectome-host }:
+{ connectomeModule }:
 { pkgs, lib, ... }:
 
 let
   workspace = "/home/connectome/resident";
-  host = "${connectome-host}/lib/connectome/node_modules/@animalabs/connectome-host";
   recipe = {
     name = "First";
     agent = { name = "agent"; provider = "mock"; systemPrompt = "Echo."; };
@@ -16,16 +15,6 @@ let
       webui = false;
     };
   };
-  # The upstream send command uses an install record to locate the IPC socket.
-  install = pkgs.writeTextDir "install.json" (builtins.toJSON {
-    v = 1;
-    dataDir = "${workspace}/data";
-    extraState = [ ];
-  });
-  send = pkgs.writeText "send.ts" ''
-    import { main } from "${host}/src/cli/connectome.ts";
-    process.exit(await main("${install}", ["send", ...process.argv.slice(2)]));
-  '';
   history = pkgs.writeText "history.py" ''
     import json, socket
     with socket.socket(socket.AF_UNIX) as client:
@@ -41,7 +30,7 @@ let
   '';
 in
 {
-  name = "connectome-residents";
+  name = "connectome-resident";
   nodes.machine = {
     imports = [ connectomeModule ];
     virtualisation.memorySize = 2048;
@@ -76,7 +65,7 @@ in
         assert path, command
         assert json.loads(machine.succeed(f"cat {path.group()}")) == dict(expected, name=name)
         reply = machine.succeed(
-            f"su - connectome -c '${connectome-host.bun}/bin/bun ${send} {message}'", timeout=180
+            f"su - connectome -c '${pkgs.python3}/bin/python3 ${./resident-turn.py} {data}/ipc.sock {message}'", timeout=180
         )
         assert reply.startswith("[Echo]"), reply
         session = json.loads(machine.succeed(f"cat {data}/sessions.json"))["activeSessionId"]
@@ -86,7 +75,7 @@ in
     with subtest("Boot the declared recipe with a private resident directory"):
         for path in ["/home/connectome", workspace]:
             assert machine.succeed(f"stat -c '%U %a' {path}").strip() == "connectome 700"
-        machine.succeed("su - connectome -c 'command -v connectome-host && command -v connectome && hello'")
+        machine.succeed("su - connectome -c 'command -v connectome-host && hello'")
         pid, session = check_host("First", "remember-apricots")
 
     with subtest("Switch recipes and read the previous turn from the restarted host"):

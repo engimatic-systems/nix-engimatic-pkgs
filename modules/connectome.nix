@@ -85,6 +85,8 @@ in
         User = user;
         WorkingDirectory = escapePercent cfg.residentDirectory;
         UMask = "0077";
+        # Connectome exits with EX_TEMPFAIL after a lifecycle--restart request.
+        RestartForceExitStatus = "75";
         ExecStart = utils.escapeSystemdExecArgs [
           "${connectome-host}/bin/connectome-host" recipe "--headless"
         ];

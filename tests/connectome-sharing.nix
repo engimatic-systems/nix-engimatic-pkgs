@@ -3,16 +3,6 @@
 
 let
   socket = "/home/resident/resident/data/ipc.sock";
-  turn = pkgs.writeText "turn.py" ''
-    import socket
-    with socket.socket(socket.AF_UNIX) as client:
-        client.settimeout(90)
-        client.connect("${socket}")
-        client.sendall(b'{"type":"text","content":"edit marker","from":"console"}\n')
-        for line in client.makefile():
-            if "turn-work-done" in line:
-                break
-  '';
 in
 {
   name = "connectome-sharing";
@@ -114,7 +104,7 @@ in
         original_pid = pid()
         operator("connectome-share checkout")
         machine.wait_for_open_port(8989)
-        resident("${pkgs.python3}/bin/python3 ${turn}")
+        resident("${pkgs.python3}/bin/python3 ${./resident-turn.py} ${socket} 'edit marker'")
         assert pid() == original_pid
         assert operator("cat checkout/marker") == "revised"
 

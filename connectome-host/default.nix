@@ -11,7 +11,6 @@ buildNpmPackage {
   npmDeps = importNpmLock { npmRoot = ./.; };
   npmConfigHook = importNpmLock.npmConfigHook;
   dontNpmBuild = true;
-  passthru = { inherit bun; };
   nativeBuildInputs = [ makeWrapper ];
 
   installPhase = ''
@@ -23,10 +22,6 @@ buildNpmPackage {
       --add-flags "$host/src/index.ts" \
       --prefix PATH : "${lib.makeBinPath [ bun nodejs_22 ]}" \
       --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [ stdenv.cc.cc.lib ]}"
-    makeWrapper ${bun}/bin/bun "$out/bin/connectome" \
-      --add-flags "$host/src/cli/connectome.ts" \
-      --prefix PATH : "${lib.makeBinPath [ bun nodejs_22 ]}" \
-      --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath [ stdenv.cc.cc.lib ]}"
     runHook postInstall
   '';
 
@@ -35,7 +30,6 @@ buildNpmPackage {
     runHook preInstallCheck
     mkdir -p "$TMPDIR/audit"
     "$out/bin/connectome-host" --audit-stores "$TMPDIR/audit"
-    "$out/bin/connectome" help
     runHook postInstallCheck
   '';
 
