@@ -31,8 +31,8 @@
       checks.${system} = {
         inherit codex connectome-host term-sessions-mcp pi herdr-app herdr-core;
         inherit (self.packages.${system}) connectome-tui;
-        connectome-residents = pkgs.testers.runNixOSTest (import ./tests/connectome-residents.nix {
-          inherit connectomeModule connectome-host;
+        connectome-resident = pkgs.testers.runNixOSTest (import ./tests/connectome-resident.nix {
+          inherit connectomeModule;
         });
         connectome-sharing = pkgs.testers.runNixOSTest (import ./tests/connectome-sharing.nix {
           inherit connectomeModule;
