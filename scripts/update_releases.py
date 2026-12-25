@@ -23,7 +23,9 @@ HERDR_MANIFESTS = {
     "herdr-app": "https://releases.herdr.dev/app/latest.json",
     "herdr-core": "https://releases.herdr.dev/core/latest.json",
 }
-ALL_PACKAGES = (*PACKAGES, *HERDR_MANIFESTS)
+AGY = "antigravity-cli"
+AGY_ROOT = "https://storage.googleapis.com/antigravity-public/antigravity-cli"
+ALL_PACKAGES = (*PACKAGES, *HERDR_MANIFESTS, AGY)
 HTTP_HEADERS = {"User-Agent": "nix-engimatic-pkgs-release-updater/1.0"}
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", re.ASCII)
 
@@ -46,24 +48,43 @@ def version_tuple(version):
     return tuple(map(int, version.split(".")))
 
 
+def validate_agy_url(version, url):
+    """Google includes a numeric build ID in its versioned Linux archive path."""
+    prefix = re.escape(f"{AGY_ROOT}/{version}-")
+    require(isinstance(url, str) and
+            re.fullmatch(prefix + r"[0-9]+/linux-x64/cli_linux_x64\.tar\.gz", url),
+            "unexpected Antigravity archive URL")
+
+
+def hash_algorithm(package):
+    return "sha512" if package == AGY else "sha256"
+
+
 def validate_pin(pin, package=None):
     """Return the same pin dict after validating its version and hash syntax.
 
-    Require a stable version and a canonical SHA-256 SRI encoding 32 bytes.
-    For Herdr Desktop, also require a stable minimum core version. Raise
-    ValueError on invalid pins.
+    Require a stable version and canonical SRI for the upstream digest.
+    Check the minimum core version for Herdr Desktop and URL for Antigravity.
     Do not copy/mutate the dict, fetch an archive, or verify its actual bytes.
     """
-    fields = {"version", "hash", "core_min"} if package == "herdr-app" else {"version", "hash"}
+    fields = {"version", "hash"}
+    if package == "herdr-app":
+        fields.add("core_min")
+    if package == AGY:
+        fields.add("url")
     require(isinstance(pin, dict) and set(pin) == fields, "unexpected release pin fields")
     if package == "herdr-app":
         version_tuple(pin["core_min"])
     version_tuple(pin["version"])
+    if package == AGY:
+        validate_agy_url(pin["version"], pin["url"])
     value = pin["hash"]
-    require(isinstance(value, str) and value.startswith("sha256-"), "expected SHA-256 SRI")
-    raw = base64.b64decode(value[7:], validate=True)
-    require(len(raw) == 32 and base64.b64encode(raw).decode() == value[7:],
-            "expected canonical SHA-256 SRI")
+    algorithm = hash_algorithm(package)
+    prefix = algorithm + "-"
+    require(isinstance(value, str) and value.startswith(prefix), f"expected {algorithm} SRI")
+    raw = base64.b64decode(value[len(prefix):], validate=True)
+    require(len(raw) == hashlib.new(algorithm).digest_size and
+            prefix + base64.b64encode(raw).decode() == value, f"expected canonical {algorithm} SRI")
     return pin
 
 
@@ -172,18 +193,47 @@ class HTTPSRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(request, fp, code, msg, headers, newurl)
 
 
-def fetch_manifest(package):
-    """Read a fixed official Herdr manifest over HTTPS without credentials."""
+def fetch_metadata(url):
+    """Read bounded release metadata over HTTPS without credentials."""
     opener = urllib.request.build_opener(HTTPSRedirects())
-    request = urllib.request.Request(HERDR_MANIFESTS[package], headers=HTTP_HEADERS)
+    request = urllib.request.Request(url, headers=HTTP_HEADERS)
     with opener.open(request, timeout=60) as response:
         contents = response.read(1024 * 1024 + 1)
-    require(len(contents) <= 1024 * 1024, "Herdr manifest exceeds 1 MiB limit")
-    return json.loads(contents)
+    require(len(contents) <= 1024 * 1024, "release metadata exceeds 1 MiB limit")
+    return contents
 
 
-def download_digest(url):
-    """Stream an expected archive URL and return its lowercase SHA-256 hex digest.
+def agy_manifest_url(version):
+    return f"{AGY_ROOT}/{version}/manifest.json"
+
+
+def fetch_manifest(package):
+    if package == AGY:
+        version = fetch_metadata(f"{AGY_ROOT}/latest").decode("ascii").strip()
+        version_tuple(version)
+        manifest = json.loads(fetch_metadata(agy_manifest_url(version)))
+        require(isinstance(manifest, dict) and manifest.get("version") == version,
+                "Antigravity manifest disagrees with latest version")
+        return manifest
+    return json.loads(fetch_metadata(HERDR_MANIFESTS[package]))
+
+
+def select_agy_asset(manifest):
+    version = manifest.get("version")
+    version_tuple(version)
+    platforms = manifest.get("platforms")
+    require(isinstance(platforms, dict) and isinstance(platforms.get("linux-x64"), dict),
+            "expected linux-x64 in Antigravity platforms")
+    asset = platforms["linux-x64"]
+    validate_agy_url(version, asset.get("url"))
+    digest = asset.get("sha512")
+    require(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{128}", digest),
+            "missing or invalid upstream SHA-512 digest")
+    return version, asset["url"], digest
+
+
+def download_digest(url, algorithm):
+    """Stream an expected archive URL and return its lowercase hex digest.
 
     Callers supply the official HTTPS URL validated by the asset selector. Redirects
     must stay HTTPS. Send no authentication token and never save, extract, or
@@ -192,7 +242,7 @@ def download_digest(url):
     a deadline for the complete download; the workflow also limits job time.
     """
     # No token is sent to release assets or their CDN redirects. Never extract/run them.
-    digest = hashlib.sha256()
+    digest = hashlib.new(algorithm)
     size = 0
     opener = urllib.request.build_opener(HTTPSRedirects())
     request = urllib.request.Request(url, headers=HTTP_HEADERS)
@@ -209,7 +259,7 @@ def candidate(package, current, release, fetch_digest=None):
     """Return a verified upgrade proposal, or None for the unchanged selection.
 
     Validate current and the release metadata before fetching the archive.
-    fetch_digest(URL) must return its SHA-256 hex digest; the default performs
+    fetch_digest(URL) must return its upstream hex digest; the default performs
     network I/O. Even an unchanged version is fetched and hash-checked.
     Reject downgrades, upstream/download digest disagreement, and changed
     bytes for the currently selected version. Validation/fetch errors propagate.
@@ -219,13 +269,20 @@ def candidate(package, current, release, fetch_digest=None):
     Digest agreement establishes byte identity, not release safety.
     """
     validate_pin(current, package)
-    select_asset = select_herdr_asset if package in HERDR_MANIFESTS else select_github_asset
-    version, url, expected = select_asset(package, release)
+    if package == AGY:
+        version, url, expected = select_agy_asset(release)
+    elif package in HERDR_MANIFESTS:
+        version, url, expected = select_herdr_asset(package, release)
+    else:
+        version, url, expected = select_github_asset(package, release)
     require(version_tuple(version) >= version_tuple(current["version"]), "refusing downgrade")
-    actual = (fetch_digest or download_digest)(url)
+    algorithm = hash_algorithm(package)
+    actual = fetch_digest(url) if fetch_digest else download_digest(url, algorithm)
     require(actual == expected, "downloaded archive does not match upstream digest")
     selected = {"version": version,
-                "hash": "sha256-" + base64.b64encode(bytes.fromhex(actual)).decode()}
+                "hash": algorithm + "-" + base64.b64encode(bytes.fromhex(actual)).decode()}
+    if package == AGY:
+        selected["url"] = url
     if package == "herdr-app":
         selected["core_min"] = release["core_min"]
     if version == current["version"]:
@@ -280,8 +337,8 @@ def inspect(packages):
     proposals = []
     for package in packages:
         current = read_pin(package)
-        release = (fetch_manifest(package) if package in HERDR_MANIFESTS
-                   else api(f"repos/{PACKAGES[package][0]}/releases/latest"))
+        release = (api(f"repos/{PACKAGES[package][0]}/releases/latest")
+                   if package in PACKAGES else fetch_manifest(package))
         value = candidate(package, current, release)
         print(f"{package}: {current['version']} -> "
               f"{value['selected']['version'] if value else 'unchanged (digest verified)'}", file=sys.stderr)
@@ -368,13 +425,18 @@ def publish(value):
     })
 
     # 6. Open the PR with evidence and the human CI approval instructions.
-    release_url, asset_url = release_urls(package, selected["version"])
-    herdr = package in HERDR_MANIFESTS
-    release_label = "Upstream release manifest" if herdr else "Upstream release notes"
-    digest_source = "official Herdr release manifest" if herdr else "upstream GitHub asset digest"
+    if package == AGY:
+        release_url, asset_url = agy_manifest_url(selected["version"]), selected["url"]
+        digest_source = "SHA-512 checked against the official Google release manifest"
+    else:
+        release_url, asset_url = release_urls(package, selected["version"])
+        source = ("official Herdr release manifest" if package in HERDR_MANIFESTS
+                  else "upstream GitHub asset digest")
+        digest_source = f"SHA-256 checked against the {source}"
+    release_label = "Upstream release notes" if package in PACKAGES else "Upstream release manifest"
     body = (f"Update {package} from {previous['version']} to {selected['version']}.\n\n"
             f"[{release_label}]({release_url}) · [Official archive]({asset_url})\n\n"
-            f"Archive downloaded and SHA-256 checked against the {digest_source}.\n"
+            f"Archive downloaded and {digest_source}.\n"
             f"Pinned SRI: `{selected['hash']}`\n\n"
             "No downloaded code was executed during discovery or PR creation. "
             "Approve the PR workflows to run the offline package checks, then review "

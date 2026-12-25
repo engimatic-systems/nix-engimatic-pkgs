@@ -9,7 +9,11 @@
     { self, nixpkgs, connectome-tui }:
     let
       system = "x86_64-linux";
-      pkgs = import nixpkgs { inherit system; };
+      pkgs = import nixpkgs {
+        inherit system;
+        config.allowUnfreePredicate = pkg: nixpkgs.lib.getName pkg == "antigravity-cli";
+      };
+      antigravity-cli = pkgs.callPackage ./antigravity-cli.nix { };
       codex = pkgs.callPackage ./codex.nix { };
       connectome-host = pkgs.callPackage ./connectome-host { };
       term-sessions-mcp = pkgs.callPackage ./term-sessions-mcp { };
@@ -22,14 +26,14 @@
       nixosModules.connectome = connectomeModule;
 
       packages.${system} = {
-        inherit codex connectome-host term-sessions-mcp pi herdr-app herdr-core;
+        inherit antigravity-cli codex connectome-host term-sessions-mcp pi herdr-app herdr-core;
         connectome-tui = connectome-tui.packages.${system}.default;
         default = codex;
       };
 
       # Building the package runs its offline installation checks.
       checks.${system} = {
-        inherit codex connectome-host term-sessions-mcp pi herdr-app herdr-core;
+        inherit antigravity-cli codex connectome-host term-sessions-mcp pi herdr-app herdr-core;
         inherit (self.packages.${system}) connectome-tui;
         connectome-resident = pkgs.testers.runNixOSTest (import ./tests/connectome-resident.nix {
           inherit connectomeModule;
