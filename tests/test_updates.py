@@ -18,6 +18,71 @@ HASH = "sha256-" + base64.b64encode(bytes.fromhex(DIGEST)).decode()
 OLD = {"version": "1.0.0", "hash": HASH}
 NEW = {"version": "1.1.0", "hash": HASH}
 PROPOSAL = {"package": "pi", "previous": OLD, "selected": NEW}
+AGY_DIGEST = "ab" * 64
+AGY_HASH = "sha512-" + base64.b64encode(bytes.fromhex(AGY_DIGEST)).decode()
+AGY_ROOT = "https://storage.googleapis.com/antigravity-public/antigravity-cli"
+
+
+def agy_pin(version):
+    return {"version": version, "hash": AGY_HASH,
+            "url": f"{AGY_ROOT}/{version}-123456/linux-x64/cli_linux_x64.tar.gz"}
+
+
+def agy_manifest(version="1.1.0"):
+    asset = {"url": agy_pin(version)["url"], "sha512": AGY_DIGEST}
+    return {"version": version, "platforms": {"linux-x64": asset}}
+
+
+class AntigravityDiscoveryTests(unittest.TestCase):
+    def test_resolves_marker_and_verifies_linux_archive(self):
+        self.assertIn("antigravity-cli", updates.ALL_PACKAGES)
+        previous, selected = agy_pin("1.0.0"), agy_pin("1.1.0")
+        with (patch.object(updates, "read_pin", return_value=previous),
+              patch.object(updates, "fetch_metadata",
+                           side_effect=[b"1.1.0\n", json.dumps(agy_manifest()).encode()]) as fetch,
+              patch.object(updates, "download_digest", return_value=AGY_DIGEST) as verify):
+            result = updates.inspect(["antigravity-cli"])
+        self.assertEqual([call.args[0] for call in fetch.call_args_list],
+                         [f"{AGY_ROOT}/latest", f"{AGY_ROOT}/1.1.0/manifest.json"])
+        verify.assert_called_once_with(selected["url"], "sha512")
+        self.assertEqual(result, [{"package": "antigravity-cli", "previous": previous,
+                                   "selected": selected}])
+
+    def test_marker_must_be_stable_and_agree_with_manifest(self):
+        for marker, error in [(b"1.1.0-rc1", "stable"), (b"1.2.0", "disagrees")]:
+            with (self.subTest(marker=marker), self.assertRaisesRegex(ValueError, error),
+                  patch.object(updates, "fetch_metadata", side_effect=[marker, json.dumps(agy_manifest())])):
+                updates.fetch_manifest("antigravity-cli")
+
+    def test_rejects_invalid_metadata_before_download(self):
+        url = agy_pin("1.1.0")["url"]
+        cases = [agy_manifest("0.9.0"), {"version": "1.1.0", "platforms": {}}]
+        for update in [{"url": url.replace("linux-x64", "linux-arm")},
+                       {"url": url.replace("1.1.0", "1.2.0")},
+                       {"url": url.replace("123456", "../other")},
+                       {"url": url + "?mirror=1"}, {"sha512": DIGEST}, {"sha512": None}]:
+            manifest = agy_manifest()
+            manifest["platforms"]["linux-x64"].update(update)
+            cases.append(manifest)
+        for manifest in cases:
+            with self.subTest(manifest=manifest), self.assertRaises(ValueError):
+                updates.candidate("antigravity-cli", agy_pin("1.0.0"), manifest,
+                                  lambda _: self.fail("unexpected download"))
+
+    def test_same_version_requires_identical_hash_and_url(self):
+        pin = agy_pin("1.1.0")
+        verify = Mock(return_value=AGY_DIGEST)
+        self.assertIsNone(updates.candidate("antigravity-cli", pin, agy_manifest(), verify))
+        verify.assert_called_once_with(pin["url"])
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            updates.candidate("antigravity-cli", pin, agy_manifest(), lambda _: "cd" * 64)
+        changed = agy_manifest()
+        changed["platforms"]["linux-x64"]["sha512"] = "cd" * 64
+        with self.assertRaisesRegex(ValueError, "archive changed"):
+            updates.candidate("antigravity-cli", pin, changed, lambda _: "cd" * 64)
+        rebuilt = {**pin, "url": pin["url"].replace("123456", "789")}
+        with self.assertRaisesRegex(ValueError, "metadata changed"):
+            updates.candidate("antigravity-cli", rebuilt, agy_manifest(), verify)
 
 
 def release(package="pi", version="1.1.0"):
@@ -220,6 +285,26 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(writes[1][2]["sha"], "file-sha")
         self.assertEqual(writes[2][2]["base"], "main")
         self.assertEqual(writes[2][2]["head"], "automation/update-pi-1.1.0")
+
+    def test_antigravity_validates_pin_and_reports_google_digest(self):
+        previous, selected = agy_pin("1.0.0"), agy_pin("1.1.0")
+        proposal = {"package": "antigravity-cli", "previous": previous, "selected": selected}
+        for invalid in [{"url": "https://example.org/archive"}, {"hash": HASH}]:
+            with self.assertRaises(ValueError):
+                updates.publish({**proposal, "selected": {**selected, **invalid}})
+        self.assertEqual(self.api.call_count, 0)
+        self.responses["/contents/releases/antigravity-cli.json?ref=trusted"] = {
+            "type": "file", "encoding": "base64", "sha": "file-sha",
+            "content": base64.b64encode(json.dumps(previous).encode()).decode(),
+        }
+        updates.publish(proposal)
+        _, commit, pr = self.writes()
+        self.assertTrue(commit[0].endswith("/contents/releases/antigravity-cli.json"))
+        self.assertEqual(json.loads(base64.b64decode(commit[2]["content"])), selected)
+        body = pr[2]["body"]
+        self.assertIn(f"{AGY_ROOT}/1.1.0/manifest.json", body)
+        self.assertIn(selected["url"], body)
+        self.assertIn("SHA-512 checked against the official Google release manifest", body)
 
     def test_app_proposal_identifies_core_prerequisite_and_manifest_evidence(self):
         package = "herdr-app"

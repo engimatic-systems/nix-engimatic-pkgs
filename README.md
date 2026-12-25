@@ -1,6 +1,6 @@
 # nix-engimatic-pkgs
 
-This flake packages Codex, Connectome Host and TUI, term-sessions-mcp,
+This flake packages Antigravity CLI, Codex, Connectome Host and TUI, term-sessions-mcp,
 Pi, Herdr Desktop and Herdr Core for **x86_64 Linux**. The default package
 is Codex.
 
@@ -12,6 +12,8 @@ The guide covers the recipe, persistent terminals and local project sharing.
 Requires Nix with `nix-command` and `flakes` enabled:
 
 ```sh
+nix run .#antigravity-cli --no-update-lock-file -- --version
+nix run .#antigravity-cli --no-update-lock-file -- help acp
 nix run .#connectome-tui --no-update-lock-file -- --help
 nix build .#connectome-host --no-update-lock-file
 nix build .#pi --no-update-lock-file
@@ -34,6 +36,14 @@ installing it into your normal `PATH`. Neither operation switches NixOS.
 recipes fetch only the designated official upstream release archives.
 `flake.lock` separately pins Nixpkgs and the packaging tools/runtime libraries.
 These packages adapt prebuilt upstream binaries.
+
+The `antigravity-cli` output provides Google's `agy` executable, including
+the [ACP server](https://antigravity.google/docs/cli/acp/) at `agy acp`.
+The flake permits this unfree package by name. Its wrapper disables automatic
+updates so the version follows `releases/antigravity-cli.json`. The pin
+includes Google's build-specific Linux archive URL and SHA-512 digest.
+Installation checks exercise the CLI and an ACP initialization handshake
+offline. Run `agy login` separately to sign in, then `agy` in a project.
 
 The `connectome-host` output packages the locked `@animalabs/connectome-host`
 npm release with Bun. Run `connectome-host <recipe.json> --headless` to start
@@ -111,6 +121,7 @@ Accept `engimatic-pkgs` in `outputs`, then select packages in a host module:
 ```nix
 ({ pkgs, ... }: {
   environment.systemPackages = [
+    engimatic-pkgs.packages.${pkgs.stdenv.hostPlatform.system}.antigravity-cli
     engimatic-pkgs.packages.${pkgs.stdenv.hostPlatform.system}.codex
     engimatic-pkgs.packages.${pkgs.stdenv.hostPlatform.system}.pi
     engimatic-pkgs.packages.${pkgs.stdenv.hostPlatform.system}.herdr-app
@@ -140,12 +151,13 @@ Keep organization/repository token defaults read-only and enable **Allow GitHub
 Actions to create and approve pull requests**. Only the PR-writing job requests
 `contents: write` and `pull-requests: write`. It never approves or merges PRs.
 
-The read-only discovery job queries GitHub releases for Codex and Pi, and
-the independent app and core manifests on `releases.herdr.dev` for Herdr.
-It checks the expected version and archive URL, downloads the archive
-without extracting or running it, and compares its SHA-256 against the
-GitHub asset digest or the Herdr manifest's platform digest. Missing digests/assets, prereleases, downgrades, digest mismatches, and
-changed bytes for the currently selected release fail for manual investigation.
+The read-only discovery job checks the version and archive URL and downloads
+the archive without extracting or running it. For Codex, Pi and Herdr it
+compares the SHA-256 against the GitHub asset digest or Herdr's app and core
+manifests. For Antigravity it resolves [Google's latest version](https://storage.googleapis.com/antigravity-public/antigravity-cli/latest)
+and checks the Linux x64 archive against the versioned manifest's SHA-512.
+Missing digests or assets, prereleases, downgrades, digest mismatches and
+changes to the current release require manual investigation.
 
 The separate writer leaves a package alone while it has any open update PR,
 even if a newer upstream release becomes available. It recognizes same-repository
@@ -177,6 +189,7 @@ For a read-only local check (Python 3.10+ and authenticated `gh`):
 
 ```sh
 python3 scripts/update_releases.py check all
+python3 scripts/update_releases.py check antigravity-cli
 python3 scripts/update_releases.py check pi
 python3 scripts/update_releases.py check herdr-app
 python3 scripts/update_releases.py check herdr-core
