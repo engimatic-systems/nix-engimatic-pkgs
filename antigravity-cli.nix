@@ -23,8 +23,8 @@ stdenvNoCC.mkDerivation {
 
   installPhase = ''
     runHook preInstall
-    install -Dm755 antigravity "$out/libexec/antigravity"
-    makeWrapper "$out/libexec/antigravity" "$out/bin/agy" \
+    install -Dm755 antigravity "$out/libexec/agy"
+    makeWrapper "$out/libexec/agy" "$out/bin/agy" \
       --set AGY_CLI_DISABLE_AUTO_UPDATE true
     runHook postInstall
   '';
@@ -36,7 +36,7 @@ stdenvNoCC.mkDerivation {
     mkdir -p "$HOME"
     test "$("$out/bin/agy" --version)" = "${release.version}"
     "$out/bin/agy" --help > "$TMPDIR/agy-help" 2>&1
-    grep -q 'acp' "$TMPDIR/agy-help"
+    grep -q 'Usage of agy:' "$TMPDIR/agy-help"
     echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}' \
       | timeout 15 "$out/bin/agy" acp --stdio --disable-telemetry \
       | jq -e --arg version "${release.version}" '
